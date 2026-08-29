@@ -1,0 +1,691 @@
+-- ============================================================
+-- EGG STEALER – 1.5 SECOND COUNTDOWN AT 1.5 STUDS
+-- ============================================================
+
+local player = game.Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local root = char:FindFirstChild("HumanoidRootPart")
+local hum = char:FindFirstChild("Humanoid")
+local UserInput = game:GetService("UserInputService")
+
+if not root or not hum then error("Character not ready") end
+
+-- ========== CONFIG ==========
+local PLOT_POSITION = nil
+local MAX_SPEED = 100
+local DETECTION_RANGE = 300
+local stolenEggs = {}
+local isEscaping = false
+local scriptEnabled = true
+local uiVisible = true
+local currentScale = 1
+local isStealing = false
+local STEAL_TIME = 1.5 -- 1.5 second countdown
+local POSITION_THRESHOLD = 1.5 -- Start countdown within 1.5 studs
+
+-- ========== REOPEN ICON ==========
+local iconGui = Instance.new("ScreenGui")
+iconGui.Name = "Icon"
+iconGui.Parent = player.PlayerGui
+iconGui.ResetOnSpawn = false
+iconGui.IgnoreGuiInset = true
+iconGui.DisplayOrder = 999
+
+local iconBtn = Instance.new("TextButton")
+iconBtn.Size = UDim2.new(0, 60, 0, 60)
+iconBtn.Position = UDim2.new(0.85, 0, 0.85, 0)
+iconBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+iconBtn.BackgroundTransparency = 0.1
+iconBtn.BorderSizePixel = 3
+iconBtn.BorderColor3 = Color3.fromRGB(255, 255, 255)
+iconBtn.Text = "🥚"
+iconBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+iconBtn.TextSize = 30
+iconBtn.Font = Enum.Font.GothamBold
+iconBtn.Parent = iconGui
+local iconCorner = Instance.new("UICorner")
+iconCorner.CornerRadius = UDim.new(1, 0)
+iconCorner.Parent = iconBtn
+
+local iconDragState = { dragging = false, startPos = nil, startMouse = nil, moved = false }
+
+iconBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        iconDragState.dragging = true
+        iconDragState.moved = false
+        iconDragState.startPos = iconBtn.Position
+        iconDragState.startMouse = Vector2.new(input.Position.X, input.Position.Y)
+    end
+end)
+
+UserInput.InputChanged:Connect(function(input)
+    if iconDragState.dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        if input.Position and iconDragState.startMouse then
+            local delta = Vector2.new(input.Position.X - iconDragState.startMouse.X, input.Position.Y - iconDragState.startMouse.Y)
+            if delta.Magnitude > 5 then
+                iconDragState.moved = true
+                local currentScreenSize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1, 1)
+                local slowDelta = delta / 2
+                iconBtn.Position = UDim2.new(
+                    iconDragState.startPos.X.Scale + (slowDelta.X / currentScreenSize.X),
+                    iconDragState.startPos.X.Offset + slowDelta.X,
+                    iconDragState.startPos.Y.Scale + (slowDelta.Y / currentScreenSize.Y),
+                    iconDragState.startPos.Y.Offset + slowDelta.Y
+                )
+            end
+        end
+    end
+end)
+
+UserInput.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        if iconDragState.dragging and not iconDragState.moved then
+            toggleUI()
+        end
+        iconDragState.dragging = false
+        iconDragState.moved = false
+        iconDragState.startMouse = nil
+    end
+end)
+
+-- ========== MAIN UI ==========
+local gui = Instance.new("ScreenGui")
+gui.Name = "Steal"
+gui.Parent = player.PlayerGui
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 998
+
+local mainContainer = Instance.new("Frame")
+mainContainer.Size = UDim2.new(0, 300, 0, 400)
+mainContainer.Position = UDim2.new(0.5, -150, 0.7, -200)
+mainContainer.BackgroundTransparency = 1
+mainContainer.Parent = gui
+
+local uiScale = Instance.new("UIScale")
+uiScale.Scale = currentScale
+uiScale.Parent = mainContainer
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(1, 0, 1, 0)
+frame.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+frame.BackgroundTransparency = 0.03
+frame.BorderSizePixel = 0
+frame.ClipsDescendants = true
+frame.Parent = mainContainer
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = frame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 255, 255)
+stroke.Thickness = 1
+stroke.Transparency = 0.7
+stroke.Parent = frame
+
+-- Title
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(0.6, 0, 0.06, 0)
+title.Position = UDim2.new(0.05, 0, 0.02, 0)
+title.BackgroundTransparency = 1
+title.Text = "🥚 EGG STEALER"
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.TextSize = 16
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+-- Status label
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(0.95, 0, 0.06, 0)
+status.Position = UDim2.new(0.025, 0, 0.92, 0)
+status.BackgroundTransparency = 1
+status.Text = "✅ Ready"
+status.TextColor3 = Color3.fromRGB(200, 200, 220)
+status.TextSize = 12
+status.Font = Enum.Font.Gotham
+status.Parent = frame
+
+-- Close button
+local close = Instance.new("TextButton")
+close.Size = UDim2.new(0, 25, 0, 25)
+close.Position = UDim2.new(0.91, 0, 0.01, 0)
+close.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+close.BackgroundTransparency = 0.2
+close.BorderSizePixel = 0
+close.Text = "✕"
+close.TextColor3 = Color3.fromRGB(255, 255, 255)
+close.TextSize = 14
+close.Font = Enum.Font.GothamBold
+close.Parent = frame
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(1, 0)
+closeCorner.Parent = close
+close.MouseButton1Click:Connect(function() 
+    uiVisible = false
+    frame.Visible = false 
+end)
+
+-- Settings button
+local settingsBtn = Instance.new("TextButton")
+settingsBtn.Size = UDim2.new(0, 25, 0, 25)
+settingsBtn.Position = UDim2.new(0.82, 0, 0.01, 0)
+settingsBtn.BackgroundColor3 = Color3.fromRGB(200, 200, 200)
+settingsBtn.BackgroundTransparency = 0.2
+settingsBtn.BorderSizePixel = 0
+settingsBtn.Text = "⚙"
+settingsBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+settingsBtn.TextSize = 16
+settingsBtn.Font = Enum.Font.GothamBold
+settingsBtn.Parent = frame
+local settingsCorner = Instance.new("UICorner")
+settingsCorner.CornerRadius = UDim.new(1, 0)
+settingsCorner.Parent = settingsBtn
+
+-- ========== SETTINGS OVERLAY ==========
+local settingsOverlay = Instance.new("Frame")
+settingsOverlay.Size = UDim2.new(1, 0, 1, 0)
+settingsOverlay.Position = UDim2.new(0, 0, 0, 0)
+settingsOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+settingsOverlay.BackgroundTransparency = 0.3
+settingsOverlay.BorderSizePixel = 0
+settingsOverlay.Visible = false
+settingsOverlay.ZIndex = 10
+settingsOverlay.Parent = frame
+
+local overlayPanel = Instance.new("Frame")
+overlayPanel.Size = UDim2.new(0.85, 0, 0.5, 0)
+overlayPanel.Position = UDim2.new(0.075, 0, 0.25, 0)
+overlayPanel.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+overlayPanel.BackgroundTransparency = 0
+overlayPanel.BorderSizePixel = 1
+overlayPanel.BorderColor3 = Color3.fromRGB(255, 200, 100)
+overlayPanel.ClipsDescendants = true
+overlayPanel.ZIndex = 11
+overlayPanel.Parent = settingsOverlay
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 8)
+panelCorner.Parent = overlayPanel
+
+local panelTitle = Instance.new("TextLabel")
+panelTitle.Size = UDim2.new(1, 0, 0.2, 0)
+panelTitle.Position = UDim2.new(0, 0, 0, 0)
+panelTitle.BackgroundColor3 = Color3.fromRGB(255, 170, 0)
+panelTitle.BackgroundTransparency = 0
+panelTitle.Text = "⚙ UI SCALE"
+panelTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+panelTitle.TextSize = 14
+panelTitle.Font = Enum.Font.GothamBold
+panelTitle.Parent = overlayPanel
+
+local closeOverlayBtn = Instance.new("TextButton")
+closeOverlayBtn.Size = UDim2.new(0, 22, 0, 22)
+closeOverlayBtn.Position = UDim2.new(0.92, 0, 0.02, 0)
+closeOverlayBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+closeOverlayBtn.BackgroundTransparency = 0.2
+closeOverlayBtn.BorderSizePixel = 0
+closeOverlayBtn.Text = "✕"
+closeOverlayBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeOverlayBtn.TextSize = 12
+closeOverlayBtn.Font = Enum.Font.GothamBold
+closeOverlayBtn.Parent = overlayPanel
+local closeOverCorner = Instance.new("UICorner")
+closeOverCorner.CornerRadius = UDim.new(1, 0)
+closeOverCorner.Parent = closeOverlayBtn
+
+local btnFrame = Instance.new("Frame")
+btnFrame.Size = UDim2.new(0.9, 0, 0.6, 0)
+btnFrame.Position = UDim2.new(0.05, 0, 0.25, 0)
+btnFrame.BackgroundTransparency = 1
+btnFrame.Parent = overlayPanel
+
+local sizeButtons = {}
+
+local function createSizeBtn(text, xPos, scaleVal)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.28, 0, 0.4, 0)
+    btn.Position = UDim2.new(xPos, 0, 0.05, 0)
+    btn.BackgroundColor3 = (scaleVal == currentScale) and Color3.fromRGB(50, 200, 50) or Color3.fromRGB(60, 60, 80)
+    btn.BackgroundTransparency = 0.1
+    btn.BorderSizePixel = 1
+    btn.BorderColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 11
+    btn.Font = Enum.Font.GothamBold
+    btn.Parent = btnFrame
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 5)
+    btnCorner.Parent = btn
+
+    table.insert(sizeButtons, btn)
+
+    btn.MouseButton1Click:Connect(function()
+        currentScale = scaleVal
+        uiScale.Scale = currentScale
+        for _, b in pairs(sizeButtons) do
+            b.BackgroundColor3 = (b == btn) and Color3.fromRGB(50, 200, 50) or Color3.fromRGB(60, 60, 80)
+        end
+        settingsOverlay.Visible = false
+    end)
+    return btn
+end
+
+local size100 = createSizeBtn("100%\n(Default)", 0.02, 1)
+local size75 = createSizeBtn("75%", 0.36, 0.75)
+local size50 = createSizeBtn("50%", 0.70, 0.5)
+
+closeOverlayBtn.MouseButton1Click:Connect(function()
+    settingsOverlay.Visible = false
+end)
+
+settingsBtn.MouseButton1Click:Connect(function()
+    settingsOverlay.Visible = not settingsOverlay.Visible
+end)
+
+-- ===== Switch =====
+local sectionY = 0.11
+
+local switchLabel = Instance.new("TextLabel")
+switchLabel.Size = UDim2.new(0.25, 0, 0.06, 0)
+switchLabel.Position = UDim2.new(0.05, 0, sectionY, 0)
+switchLabel.BackgroundTransparency = 1
+switchLabel.Text = "Enabled"
+switchLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+switchLabel.TextSize = 11
+switchLabel.Font = Enum.Font.GothamBold
+switchLabel.TextXAlignment = Enum.TextXAlignment.Left
+switchLabel.Parent = frame
+
+local switchBg = Instance.new("Frame")
+switchBg.Size = UDim2.new(0.18, 0, 0.06, 0)
+switchBg.Position = UDim2.new(0.35, 0, sectionY, 0)
+switchBg.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+switchBg.BackgroundTransparency = 0.2
+switchBg.BorderSizePixel = 1
+switchBg.BorderColor3 = Color3.fromRGB(120, 120, 140)
+switchBg.Parent = frame
+local switchBgCorner = Instance.new("UICorner")
+switchBgCorner.CornerRadius = UDim.new(0, 8)
+switchBgCorner.Parent = switchBg
+
+local switchBtn = Instance.new("TextButton")
+switchBtn.Size = UDim2.new(0.4, 0, 0.8, 0)
+switchBtn.Position = UDim2.new(0.55, 0, 0.1, 0)
+switchBtn.BackgroundColor3 = Color3.fromRGB(200, 200, 210)
+switchBtn.BackgroundTransparency = 0.2
+switchBtn.BorderSizePixel = 1
+switchBtn.BorderColor3 = Color3.fromRGB(180, 180, 190)
+switchBtn.Text = "ON"
+switchBtn.TextColor3 = Color3.fromRGB(40, 40, 50)
+switchBtn.TextSize = 10
+switchBtn.Font = Enum.Font.GothamBold
+switchBtn.Parent = switchBg
+local switchBtnCorner = Instance.new("UICorner")
+switchBtnCorner.CornerRadius = UDim.new(1, 0)
+switchBtnCorner.Parent = switchBtn
+
+local switchOn = true
+
+local function updateSwitch()
+    if switchOn then
+        switchBtn.Text = "ON"
+        switchBtn.Position = UDim2.new(0.55, 0, 0.1, 0)
+    else
+        switchBtn.Text = "OFF"
+        switchBtn.Position = UDim2.new(0.05, 0, 0.1, 0)
+    end
+    scriptEnabled = switchOn
+    status.Text = scriptEnabled and "✅ Ready" or "⛔ Disabled"
+end
+
+switchBtn.MouseButton1Click:Connect(function()
+    switchOn = not switchOn
+    updateSwitch()
+end)
+
+-- ===== Range =====
+sectionY = 0.19
+
+local inputLabel = Instance.new("TextLabel")
+inputLabel.Size = UDim2.new(0.25, 0, 0.06, 0)
+inputLabel.Position = UDim2.new(0.05, 0, sectionY, 0)
+inputLabel.BackgroundTransparency = 1
+inputLabel.Text = "Range"
+inputLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+inputLabel.TextSize = 11
+inputLabel.Font = Enum.Font.GothamBold
+inputLabel.TextXAlignment = Enum.TextXAlignment.Left
+inputLabel.Parent = frame
+
+local rangeLabel = Instance.new("TextLabel")
+rangeLabel.Size = UDim2.new(0.25, 0, 0.06, 0)
+rangeLabel.Position = UDim2.new(0.35, 0, sectionY, 0)
+rangeLabel.BackgroundTransparency = 1
+rangeLabel.Text = DETECTION_RANGE
+rangeLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+rangeLabel.TextSize = 11
+rangeLabel.Font = Enum.Font.Gotham
+rangeLabel.TextXAlignment = Enum.TextXAlignment.Left
+rangeLabel.Parent = frame
+
+local rangeMinus = Instance.new("TextButton")
+rangeMinus.Size = UDim2.new(0.06, 0, 0.06, 0)
+rangeMinus.Position = UDim2.new(0.7, 0, sectionY, 0)
+rangeMinus.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+rangeMinus.BackgroundTransparency = 0.2
+rangeMinus.BorderSizePixel = 0
+rangeMinus.Text = "−"
+rangeMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
+rangeMinus.TextSize = 14
+rangeMinus.Font = Enum.Font.GothamBold
+rangeMinus.Parent = frame
+local rangeCorner1 = Instance.new("UICorner")
+rangeCorner1.CornerRadius = UDim.new(0, 3)
+rangeCorner1.Parent = rangeMinus
+
+local rangePlus = Instance.new("TextButton")
+rangePlus.Size = UDim2.new(0.06, 0, 0.06, 0)
+rangePlus.Position = UDim2.new(0.78, 0, sectionY, 0)
+rangePlus.BackgroundColor3 = Color3.fromRGB(50, 200, 50)
+rangePlus.BackgroundTransparency = 0.2
+rangePlus.BorderSizePixel = 0
+rangePlus.Text = "+"
+rangePlus.TextColor3 = Color3.fromRGB(255, 255, 255)
+rangePlus.TextSize = 14
+rangePlus.Font = Enum.Font.GothamBold
+rangePlus.Parent = frame
+local rangeCorner2 = Instance.new("UICorner")
+rangeCorner2.CornerRadius = UDim.new(0, 3)
+rangeCorner2.Parent = rangePlus
+
+local function updateRange(delta)
+    DETECTION_RANGE = math.clamp(DETECTION_RANGE + delta, 20, 500)
+    rangeLabel.Text = DETECTION_RANGE
+end
+
+rangeMinus.MouseButton1Click:Connect(function() updateRange(-10) end)
+rangePlus.MouseButton1Click:Connect(function() updateRange(10) end)
+
+-- ===== Buttons =====
+sectionY = 0.30
+
+local setPlotBtn = Instance.new("TextButton")
+setPlotBtn.Size = UDim2.new(0.4, 0, 0.09, 0)
+setPlotBtn.Position = UDim2.new(0.3, 0, sectionY, 0)
+setPlotBtn.BackgroundColor3 = Color3.fromRGB(100, 200, 255)
+setPlotBtn.BackgroundTransparency = 0.2
+setPlotBtn.BorderSizePixel = 0
+setPlotBtn.Text = "SET PLOT"
+setPlotBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+setPlotBtn.TextSize = 12
+setPlotBtn.Font = Enum.Font.GothamBold
+setPlotBtn.Parent = frame
+local btnCorner1 = Instance.new("UICorner")
+btnCorner1.CornerRadius = UDim.new(0, 6)
+btnCorner1.Parent = setPlotBtn
+
+local stealBtn = Instance.new("TextButton")
+stealBtn.Size = UDim2.new(0.4, 0, 0.09, 0)
+stealBtn.Position = UDim2.new(0.3, 0, sectionY + 0.11, 0)
+stealBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+stealBtn.BackgroundTransparency = 0.2
+stealBtn.BorderSizePixel = 0
+stealBtn.Text = "STEAL"
+stealBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+stealBtn.TextSize = 12
+stealBtn.Font = Enum.Font.GothamBold
+stealBtn.Parent = frame
+local btnCorner2 = Instance.new("UICorner")
+btnCorner2.CornerRadius = UDim.new(0, 6)
+btnCorner2.Parent = stealBtn
+
+-- ========== UI TOGGLE ==========
+function toggleUI()
+    uiVisible = not uiVisible
+    frame.Visible = uiVisible
+    if not uiVisible then
+        settingsOverlay.Visible = false
+    end
+end
+
+-- ========== FIND NEARBY PROMPT ==========
+local function findNearbyPrompt()
+    local nearestPrompt = nil
+    local nearestDist = math.huge
+    
+    for _, obj in pairs(workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") then
+            local parent = obj.Parent
+            if parent and parent:IsA("BasePart") then
+                local dist = (root.Position - parent.Position).Magnitude
+                if dist < nearestDist and dist <= DETECTION_RANGE then
+                    nearestDist = dist
+                    nearestPrompt = {
+                        prompt = obj,
+                        part = parent,
+                        position = parent.Position,
+                        dist = dist
+                    }
+                end
+            end
+        end
+    end
+    
+    return nearestPrompt
+end
+
+-- ========== SPEED LOOP ==========
+local speedLoopRunning = false
+local speedThread = nil
+local originalWalkSpeed = hum.WalkSpeed
+
+local function startSpeedLoop()
+    if speedLoopRunning then return end
+    speedLoopRunning = true
+    speedThread = task.spawn(function()
+        while speedLoopRunning do
+            if hum and hum.Parent then
+                hum.WalkSpeed = MAX_SPEED
+            end
+            task.wait(0.05)
+        end
+    end)
+end
+
+local function stopSpeedLoop()
+    speedLoopRunning = false
+    if speedThread then
+        task.cancel(speedThread)
+        speedThread = nil
+    end
+    if hum then
+        hum.WalkSpeed = originalWalkSpeed
+    end
+end
+
+-- ========== SET PLOT ==========
+function setPlot()
+    if not root then
+        status.Text = "❌ No character"
+        return
+    end
+    PLOT_POSITION = root.Position
+    status.Text = "✅ Plot set"
+    setPlotBtn.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+    task.wait(1)
+    setPlotBtn.BackgroundColor3 = Color3.fromRGB(100, 200, 255)
+end
+
+-- ========== STEAL (1.5 SECOND COUNTDOWN) ==========
+function performSteal()
+    if isStealing then return end
+    if not scriptEnabled then
+        status.Text = "⛔ Disabled"
+        return
+    end
+    if not PLOT_POSITION then
+        status.Text = "⚠️ Set plot!"
+        return
+    end
+
+    isStealing = true
+    stealBtn.Text = "🔍 FINDING"
+    stealBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 0)
+    status.Text = "🔍 Searching..."
+
+    local egg = findNearbyPrompt()
+    if not egg then
+        stealBtn.Text = "❌ NO EGG"
+        stealBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+        status.Text = "❌ No prompt nearby"
+        task.wait(2)
+        stealBtn.Text = "STEAL"
+        stealBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+        status.Text = "✅ Ready"
+        isStealing = false
+        return
+    end
+
+    status.Text = "🚶 Walking..."
+    stealBtn.Text = "🚶 WALKING"
+    stealBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+
+    -- Walk to the prompt
+    hum.WalkSpeed = 25
+    hum:MoveTo(egg.position)
+    
+    local start = tick()
+    local reached = false
+    
+    while (tick() - start) < 10 do
+        local dist = (root.Position - egg.position).Magnitude
+        if dist <= POSITION_THRESHOLD then
+            reached = true
+            break
+        end
+        task.wait(0.1)
+        hum:MoveTo(egg.position)
+    end
+    
+    if not reached then
+        -- Just proceed anyway if we're close enough
+        local currentDist = (root.Position - egg.position).Magnitude
+        if currentDist <= 10 then
+            reached = true
+        end
+    end
+    
+    if not reached then
+        stealBtn.Text = "❌ TOO FAR"
+        stealBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+        status.Text = "❌ Can't reach"
+        task.wait(2)
+        stealBtn.Text = "STEAL"
+        stealBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+        status.Text = "✅ Ready"
+        isStealing = false
+        return
+    end
+
+    -- START 1.5 SECOND COUNTDOWN
+    hum:MoveTo(root.Position)
+    
+    if egg.prompt then
+        pcall(function()
+            egg.prompt:InputHoldBegin()
+        end)
+    end
+    
+    -- 1.5 second countdown
+    status.Text = "⏳ Stealing..."
+    stealBtn.Text = "⏳ 1.5"
+    stealBtn.BackgroundColor3 = Color3.fromRGB(255, 165, 0)
+    task.wait(1.5)
+    
+    if egg.prompt then
+        pcall(function()
+            egg.prompt:InputHoldEnd()
+        end)
+        pcall(function()
+            egg.prompt.Triggered:Fire()
+        end)
+    end
+
+    -- ESCAPE
+    status.Text = "🏃 ESCAPING!"
+    stealBtn.Text = "🏃 ESCAPE"
+    stealBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 255)
+
+    startSpeedLoop()
+    hum:MoveTo(PLOT_POSITION)
+    
+    local escapeStart = tick()
+    while (root.Position - PLOT_POSITION).Magnitude > 3 and (tick() - escapeStart) < 15 do
+        task.wait(0.1)
+        hum:MoveTo(PLOT_POSITION)
+    end
+    
+    stopSpeedLoop()
+
+    status.Text = "🏠 At plot!"
+    task.wait(1)
+    stealBtn.Text = "STEAL"
+    stealBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+    status.Text = "✅ Ready"
+    isStealing = false
+end
+
+-- ========== BUTTON SETUP ==========
+setPlotBtn.MouseButton1Click:Connect(setPlot)
+stealBtn.MouseButton1Click:Connect(performSteal)
+
+-- ========== DRAG MAIN FRAME ==========
+local dragFrameActive = false
+local dragStartPos = nil
+local dragStartMouse = nil
+
+mainContainer.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragFrameActive = false
+        dragStartMouse = Vector2.new(input.Position.X, input.Position.Y)
+        dragStartPos = mainContainer.Position
+    end
+end)
+
+UserInput.InputChanged:Connect(function(input)
+    if (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        if dragStartMouse and input.Position and not dragFrameActive then
+            local delta = Vector2.new(input.Position.X - dragStartMouse.X, input.Position.Y - dragStartMouse.Y)
+            if delta.Magnitude > 5 then
+                dragFrameActive = true
+            end
+        end
+        
+        if dragFrameActive then
+            local delta = Vector2.new(input.Position.X - dragStartMouse.X, input.Position.Y - dragStartMouse.Y)
+            local screenSize = workspace.CurrentCamera.ViewportSize
+            local slowDelta = delta / 2
+            mainContainer.Position = UDim2.new(
+                dragStartPos.X.Scale + (slowDelta.X / screenSize.X),
+                dragStartPos.X.Offset + slowDelta.X,
+                dragStartPos.Y.Scale + (slowDelta.Y / screenSize.Y),
+                dragStartPos.Y.Offset + slowDelta.Y
+            )
+        end
+    end
+end)
+
+mainContainer.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragFrameActive = false
+        dragStartMouse = nil
+    end
+end)
+
+print("✅ EGG STEALER LOADED - 1.5 Second Countdown")
+print("• Starts countdown within 1.5 studs")
+print("• Waits exactly 1.5 seconds")
+print("• Immediately escapes to plot")
